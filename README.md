@@ -54,6 +54,9 @@ Both sort the list in the BRAM and have the same start/done interface.
 | `uart_input.py` | PC side: only prints the 5 values sent after reset. |
 | `testbench.v` | Self-checking system test that plays the role of the PC (needs the IP). |
 | `tb_sort_engines.v`, `tb_uart_rx.v`, `tb_bubble_sort.v` | Self-checking unit tests (no IP needed). |
+| `tb_sort_coverage.sv` | SystemVerilog test of both sort engines with constrained random lists and functional coverage (no IP needed). |
+| `sort_assertions.sv` | SystemVerilog assertions, attached to the sort engines by `tb_sort_coverage.sv`. |
+| `bug_injection.py` | Puts one bug at a time into a copy of the design and checks that a testbench catches it. |
 
 ## Building in Vivado
 
@@ -63,7 +66,8 @@ Both sort the list in the BRAM and have the same start/done interface.
    It creates `bubble_bram`: True Dual Port RAM, 1024 x 16 bits, loaded from
    `inputs.coe`, output registers on. If the project still has the older
    single-port `bubble_bram`, remove that IP first.
-4. Add `testbench.v` and `tb_*.v` as simulation sources.
+4. Add `testbench.v`, `tb_*.v`, `tb_sort_coverage.sv` and `sort_assertions.sv`
+   as simulation sources.
 5. Run synthesis and implementation, and generate the bitstream.
 
 ## Running on the board
@@ -92,8 +96,14 @@ If you change `NUM_VALS` with the parallel engine, check the timing report:
 
 Set one of the testbenches as the simulation top, run **Run Simulation ->
 Behavioral**, then `run all`. Each prints `TEST PASSED` or `TEST FAILED`.
-The modules are `tb_top_module`, `tb_sort_engines`, `tb_uart_rx` and
-`tb_bubble_sort`.
+The modules are `tb_top_module`, `tb_sort_engines`, `tb_uart_rx`,
+`tb_bubble_sort` and `tb_sort_coverage`.
+
+Bug injection runs outside the Vivado project and does not change any file here:
+
+```
+python bug_injection.py
+```
 
 ## Verification
 
@@ -103,13 +113,31 @@ The modules are `tb_top_module`, `tb_sort_engines`, `tb_uart_rx` and
 | `bubble_sort` network alone: 1010 tests | Pass |
 | UART receiver: all 256 byte values at the exact baud rate and 3% slow and fast, plus glitch and bad stop bit | Pass |
 | Full system with the BRAM IP: 6 configurations (both engines, latency 1 and 2, 64 values, real 115200 baud) | Pass |
-| Bug injection: 6 deliberate bugs, one at a time | All 6 caught by `testbench.v` |
+| Functional coverage of both sort engines, 5 values | 100% of the defined coverage points. 1,000 plain random lists alone reached about 80%. |
+| Assertions on both sort engines: 19 rules | No failures |
+| Bug injection: 21 deliberate bugs, one at a time | All 21 caught |
 | `uart_sort.py` talking to the simulated FPGA | 5 of 5 lists correct |
 | Gate-level timing simulation after place and route, both engines | Pass at 100 MHz |
 
 The system test covers random lists, a list that stops half way, a corrupted
-byte, and a reset in the middle of a reply. The four testbenches are in this
-repo. The bug injection, Python and gate-level runs were done separately.
+byte, and a reset in the middle of a reply. The testbenches and the bug
+injection script are in this repo. The Python and gate-level runs were done
+separately.
+
+**Coverage** records which cases were really tested: the starting order,
+duplicates, the values 0000 and FFFF, values on both sides of 8000 (finds signed
+compares), every number of swaps (0 to 10) and passes (1 to 4), the position of
+the smallest and largest value, back-to-back lists, and the state the engine was
+in when it was reset.
+
+**Assertions** check rules on every clock, for example: `done` lasts one clock,
+the serial engine swaps exactly when the left value is greater, and it never
+goes past the end of the list.
+
+One injected bug shows why the assertions are needed. If the parallel engine
+captures its result one clock too early, the simulated result is still correct,
+because a behavioral simulation has no gate delays. On a real chip it would
+break the 3-clock rule in `constraints.xdc`. Only the assertion catches it.
 
 ## Results (Vivado 2022.2, after implementation, 100 MHz)
 
